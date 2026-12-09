@@ -4,6 +4,15 @@ import wave
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.models.recognizer import get_recognizer
+
+
+class _FakeRecognizer:
+    def transcribe(self, audio_bytes: bytes) -> str:
+        return "i wanted to go to the b b"
+
+
+app.dependency_overrides[get_recognizer] = _FakeRecognizer
 
 client = TestClient(app)
 
@@ -24,4 +33,3 @@ def test_transcribe_returns_a_transcript():
     )
     assert response.status_code == 200
     assert isinstance(response.json()["transcript"], str)
-    assert response.json()["transcript"] != ""

@@ -75,19 +75,49 @@ write real checkpoints to `app/models/weights/`.
 - **Wiring:** Day 3/4, once the GPU host is up (XTTS needs a GPU to be
   usable within a conversational demo).
 
-## API contract decided today
+## API contract
 
-New endpoints added to the FastAPI backend (stub responses for now, so the
-Flutter team can build against a stable contract while inference is wired
-Day 2–4):
+| Endpoint | In | Out | Status |
+|---|---|---|---|
+| `POST /detect` | `audio` (wav, multipart) | `{flagged, scores{type: 0-1}, triggered_types[]}` | **real** — CNN2D (`stage1_detector_pruned90.pt`) on a hand-rolled log-mel front-end |
+| `POST /transcribe` | `audio` (wav, multipart) | `{transcript}` — verbatim, up to the blocked fragment | **real** — `facebook/mms-1b-all`, greedy CTC, lazy-loaded |
+| `POST /predict` | `{text}` (unchanged) | `{guesses[{text, confidence}], speak_directly}` — `speak_directly` is new: true when top guess clears the calibrated `speak_at` threshold, so the client doesn't have to carry that number itself | **real** — LSTM (`stage3_predictor_int8.pt`) + beam search (`topk_words`) |
+| `POST /enroll` | `samples[]` (wav, multipart, a few sentences) | `{voice_id}` | stub |
+| `POST /synthesize` | `{text, voice_id}` (unchanged) | wav bytes | stub |
 
-| Endpoint | In | Out |
-|---|---|---|
-| `POST /detect` | `audio` (wav, multipart) | `{flagged, scores{type: 0-1}, triggered_types[]}` |
-| `POST /transcribe` | `audio` (wav, multipart) | `{transcript}` — verbatim, up to the blocked fragment |
-| `POST /predict` | `{text}` (unchanged) | `{guesses[{text, confidence}], speak_directly}` — `speak_directly` is new: true when top guess clears the calibrated `speak_at` threshold, so the client doesn't have to carry that number itself |
-| `POST /enroll` | `samples[]` (wav, multipart, a few sentences) | `{voice_id}` |
-| `POST /synthesize` | `{text, voice_id}` (unchanged) | wav bytes |
+### `/detect` and `/predict` wiring (Day 2)
+
+`app/models/detector.py` and `app/models/predictor.py` load the checkpoints
+from `app/models/weights/` directly (no mocking — they're small and fast
+enough to run for real in tests and CI). `app/models/audio.py` computes the
+40-band log-mel spectrogram **without torchaudio**: this dev machine's
+Python only has a `torchaudio` build pinned to an old release incompatible
+with the installed `torch`, and depending on exact version pairing between
+dev and the `python:3.12-slim` deployment image is itself a risk worth
+removing. Instead it hand-builds the HTK mel filterbank and runs
+`torch.stft` directly — same formulas torchaudio's `MelSpectrogram` +
+`AmplitudeToDB(top_db=80)` use by default, with no extra dependency.
+
+`/predict`'s beam search (`topk_words`, `next_logprobs`) is ported
+character-for-character from `training/stage3_predictor.py`. One contract
+detail worth calling out: the trailing space in `text` after the blocked
+fragment (e.g. `"can you pass me the s "`) matters — it's the word-boundary
+marker the model learned to condition on from the stutter-injection format
+in training (`stutter()` always emits `<hint> <real word>`), confirmed by
+testing both with and without it (without it, decoding continues inside the
+hint token and produces garbage; with it, guesses are overwhelmingly
+first-letter-consistent).
+
+### `/transcribe` wiring (Day 2)
+
+`app/models/recognizer.py` loads `facebook/mms-1b-all` via `transformers`
+(`AutoProcessor` + `Wav2Vec2ForCTC`) lazily, on first request — importing
+the module or starting the app never triggers the ~2-4GB Hub download.
+English is MMS-1b-all's default adapter, so no `target_lang` kwarg is
+needed for this project. The endpoint takes the recognizer as a FastAPI
+`Depends()`, so `tests/test_transcribe.py` overrides it with a fake and
+never touches the real model or the network — the full suite still runs
+offline in a few seconds.
 
 Granularity: one HTTP call per recorded utterance (record until pause →
 `/detect` → if flagged, `/transcribe` → `/predict` → if not `speak_directly`,
@@ -131,8 +161,7 @@ pruning keeping ~94–96% for Stage 1) even at a fraction of the training
 budget — good evidence the recipes themselves are sound and it's purely a
 compute-budget gap, not a bug.
 
-## Next (Day 2)
+## Next (Day 3/4)
 
-Wire `app/models/weights/stage1_manifest.json` and `stage3_manifest.json`
-(produced by the training scripts) into real `/detect` and `/predict`
-inference modules under `app/models/`.
+`/enroll` and `/synthesize` (Stage 4, XTTS v2) are still stubs — wiring
+needs the GPU host up first (see "Hosting decision" above).

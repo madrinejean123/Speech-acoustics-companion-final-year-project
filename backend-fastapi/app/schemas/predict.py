@@ -2,7 +2,16 @@ from pydantic import BaseModel, Field
 
 
 class PredictRequest(BaseModel):
-    text: str
+    text: str = Field(
+        ...,
+        description=(
+            "Verbatim partial transcript up to and including the blocked "
+            "fragment, e.g. \"can you pass me the s \" — a trailing space "
+            "after the fragment marks the word boundary the model learned "
+            "to condition on during training (see training/stage3_predictor.py "
+            "stutter())."
+        ),
+    )
 
 
 class Guess(BaseModel):
