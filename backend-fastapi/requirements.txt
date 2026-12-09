@@ -3,6 +3,11 @@ uvicorn[standard]==0.34.0
 pydantic-settings==2.7.1
 python-multipart==0.0.20
 
+# model inference (Stage 1 detector, Stage 3 predictor, Stage 2 MMS-1b-all)
+numpy==2.2.1
+torch==2.5.1
+transformers==4.47.1
+
 # dev/test
 pytest==8.3.4
 httpx==0.28.1
