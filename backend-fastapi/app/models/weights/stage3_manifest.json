@@ -1,0 +1,12 @@
+{
+  "stage": 3,
+  "task": "blocked-word prediction",
+  "deployed_checkpoint": "stage3_predictor_int8.pt",
+  "uncompressed_checkpoint": "stage3_predictor_fp32.pt",
+  "vocab": " 'abcdefghijklmnopqrstuvwxyz",
+  "input": "verbatim partial transcript up to and including the blocked fragment",
+  "uncompressed_onset_top1": 0.22,
+  "deployed_onset_top1": 0.2183,
+  "kept_pct_of_baseline": 99.22727272727272,
+  "speak_at_confidence": 0.949
+}

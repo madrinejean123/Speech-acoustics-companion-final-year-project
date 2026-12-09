@@ -11,16 +11,24 @@ to run on-device), see `frontend-flutter/lib/services/api/api_client.dart`.
 app/
   main.py            FastAPI app, router wiring, /health
   api/
-    predict.py       POST /predict    - Stage 2 (LLM) word prediction
-    synthesize.py    POST /synthesize - Stage 3 (TTS) voice synthesis
+    detect.py        POST /detect     - Stage 1 disfluency detection
+    transcribe.py    POST /transcribe - Stage 2 speech-to-text
+    predict.py       POST /predict    - Stage 3 blocked-word prediction
+    enroll.py        POST /enroll     - Stage 4 voice enrolment (XTTS)
+    synthesize.py    POST /synthesize - Stage 4 voice synthesis
   core/config.py     Settings (env vars, prefixed SC_)
   schemas/           Pydantic request/response models
+  models/weights/    exported checkpoints (see training/)
+training/            scripts that reproduce the paper's checkpoints
+                     locally from the SEP28k/Stage3 dataset packages
 tests/               pytest + FastAPI TestClient
 ```
 
-`predict` and `synthesize` currently return stub data (fixed guesses,
-silent audio) so the mobile app has something real to call against
-while the actual models are wired in.
+Every endpoint currently returns stub data (fixed guesses/scores, a
+hardcoded transcript, silent audio) so the mobile app has something real
+to call against while the actual models are wired in. See `DECISIONS.md`
+for which model serves each stage, and `training/README.md` to regenerate
+the Stage 1 and Stage 3 checkpoints.
 
 ## Running locally
 

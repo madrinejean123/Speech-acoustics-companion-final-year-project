@@ -10,8 +10,13 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
+    model_dir: str = "app/models/weights"
     prediction_model_dir: str | None = None
     tts_model_dir: str | None = None
+
+    # Stage 2 runs a public pretrained checkpoint zero-shot (no fine-tuning,
+    # no custom weights to export) — see DECISIONS.md.
+    asr_model_id: str = "facebook/mms-1b-all"
 
 
 @lru_cache

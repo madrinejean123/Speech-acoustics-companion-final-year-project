@@ -12,5 +12,6 @@ def predict(request: PredictRequest) -> PredictResponse:
             Guess(text="bank", confidence=0.91),
             Guess(text="bar", confidence=0.05),
             Guess(text="bus stop", confidence=0.02),
-        ]
+        ],
+        speak_directly=True,
     )

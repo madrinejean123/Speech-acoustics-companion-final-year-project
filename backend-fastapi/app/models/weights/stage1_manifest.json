@@ -1,0 +1,18 @@
+{
+  "stage": 1,
+  "task": "disfluency detection",
+  "deployed_checkpoint": "stage1_detector_pruned90.pt",
+  "uncompressed_checkpoint": "stage1_detector_fp32.pt",
+  "classes": [
+    "Prolongation",
+    "Block",
+    "SoundRep",
+    "WordRep",
+    "Interjection"
+  ],
+  "input": "40x300 log-mel spectrogram, 25ms/10ms, 16kHz, standardised with norm.mu/norm.sd",
+  "uncompressed_test_macro_f1": 0.35028948174756513,
+  "deployed_test_macro_f1": 0.3300566288833494,
+  "kept_pct_of_baseline": 94.22396220312534,
+  "trivial_baseline_macro_f1": 0.24480478324837204
+}
