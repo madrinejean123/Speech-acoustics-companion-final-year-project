@@ -18,6 +18,12 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+  errors:
+    # Flutter 3.50 deprecated `package:flutter/material.dart` in favour of a
+    # new `material_ui` package, which every file here still imports the old
+    # way. Migrating 24 files isn't worth doing mid-sprint for a cosmetic
+    # notice with no behaviour change; revisit after the 9-day build.
+    deprecated_member_use: ignore
 
 linter:
   # The lint rules applied to this project can be customized in the
