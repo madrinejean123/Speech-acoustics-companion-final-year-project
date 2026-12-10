@@ -7,3 +7,6 @@ env/
 .pytest_cache/
 .env
 *.egg-info/
+
+# Stage 4 runtime voice-latent store — user data, never committed.
+app/models/voices/

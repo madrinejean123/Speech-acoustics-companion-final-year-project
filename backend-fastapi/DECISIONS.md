@@ -72,8 +72,9 @@ write real checkpoints to `app/models/weights/`.
   needed — a few seconds of the user's voice at onboarding produce a
   speaker-latent, stored server-side keyed by `voice_id`, never the raw
   recording (matches the paper's ethics section, VIII-C).
-- **Wiring:** Day 3/4, once the GPU host is up (XTTS needs a GPU to be
-  usable within a conversational demo).
+- **Wiring:** code lands Day 2-4 (`app/models/voice_clone.py`), run for real
+  once the GPU host is up (XTTS needs a GPU to be usable within a
+  conversational demo; it runs on CPU too, just much slower per sentence).
 
 ## API contract
 
@@ -82,8 +83,8 @@ write real checkpoints to `app/models/weights/`.
 | `POST /detect` | `audio` (wav, multipart) | `{flagged, scores{type: 0-1}, triggered_types[]}` | **real** — CNN2D (`stage1_detector_pruned90.pt`) on a hand-rolled log-mel front-end |
 | `POST /transcribe` | `audio` (wav, multipart) | `{transcript}` — verbatim, up to the blocked fragment | **real** — `facebook/mms-1b-all`, greedy CTC, lazy-loaded |
 | `POST /predict` | `{text}` (unchanged) | `{guesses[{text, confidence}], speak_directly}` — `speak_directly` is new: true when top guess clears the calibrated `speak_at` threshold, so the client doesn't have to carry that number itself | **real** — LSTM (`stage3_predictor_int8.pt`) + beam search (`topk_words`) |
-| `POST /enroll` | `samples[]` (wav, multipart, a few sentences) | `{voice_id}` | stub |
-| `POST /synthesize` | `{text, voice_id}` (unchanged) | wav bytes | stub |
+| `POST /enroll` | `samples[]` (wav, multipart, a few sentences) | `{voice_id}` | **real** — XTTS v2 speaker-latent extraction |
+| `POST /synthesize` | `{text, voice_id}` (unchanged) | wav bytes, 404 if `voice_id` is unknown | **real** — XTTS v2 inference from the stored latents |
 
 ### `/detect` and `/predict` wiring (Day 2)
 
@@ -161,7 +162,34 @@ pruning keeping ~94–96% for Stage 1) even at a fraction of the training
 budget — good evidence the recipes themselves are sound and it's purely a
 compute-budget gap, not a bug.
 
+### `/enroll` and `/synthesize` wiring (Stage 4, XTTS v2)
+
+`app/models/voice_clone.py` loads XTTS v2 via the `coqui-tts` package
+(imported as `TTS`) lazily, the same pattern as the MMS recognizer.
+`/enroll` writes the uploaded samples to a temp dir, calls
+`tts.get_conditioning_latents(audio_path=[...])`, and persists only the
+two returned tensors (`gpt_cond_latent`, `speaker_embedding`) to
+`app/models/voices/{voice_id}.pt` — never the raw recording, matching
+the paper's ethics section (VIII-C). `/synthesize` loads those tensors
+back and calls the underlying model's `inference(text, "en",
+gpt_cond_latent, speaker_embedding)`, encoding the returned 24kHz
+waveform to WAV bytes with the same hand-rolled WAV writer used for
+`/detect`'s inputs (`app/models/audio.py:encode_wav_mono`) — no
+`torchaudio` dependency here either. An unknown `voice_id` returns 404.
+Both endpoints take the cloner as a FastAPI `Depends()`, mocked in tests
+the same way as the recognizer (see `tests/conftest.py`).
+
+**Not exercised locally.** `coqui-tts` requires Python >=3.10,<3.15; this
+dev machine runs 3.15, so the package can't even install here — unlike
+the mel front-end, there's no hand-rolled fallback for a full neural TTS
+model, so this is written as closely as possible to the documented
+low-level API (readthedocs.io `cloning.html` / `models/xtts.html`) but
+genuinely untested until it runs somewhere with a compatible Python (the
+`python:3.12-slim` Docker image qualifies). Verify this first on the GPU
+host, before wiring Flutter to it.
+
 ## Next (Day 3/4)
 
-`/enroll` and `/synthesize` (Stage 4, XTTS v2) are still stubs — wiring
-needs the GPU host up first (see "Hosting decision" above).
+Deploy to the GPU host, then smoke-test every endpoint end-to-end
+(including `/enroll` → `/synthesize` with a real XTTS run) against one
+real stuttered clip before any Flutter wiring.

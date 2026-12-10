@@ -1,23 +1,20 @@
-import io
-import wave
+from fastapi import APIRouter, Depends, HTTPException, Response
 
-from fastapi import APIRouter, Response
-
+from app.models.voice_clone import VoiceCloner, get_voice_cloner
 from app.schemas.synthesize import SynthesizeRequest
 
 router = APIRouter(prefix="/synthesize", tags=["synthesize"])
 
 
-def _silent_wav_bytes(duration_seconds: float = 0.3, sample_rate: int = 16_000) -> bytes:
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as wav_file:
-        wav_file.setnchannels(1)
-        wav_file.setsampwidth(2)
-        wav_file.setframerate(sample_rate)
-        wav_file.writeframes(b"\x00\x00" * int(sample_rate * duration_seconds))
-    return buffer.getvalue()
-
-
 @router.post("")
-def synthesize(request: SynthesizeRequest) -> Response:
-    return Response(content=_silent_wav_bytes(), media_type="audio/wav")
+def synthesize(
+    request: SynthesizeRequest, cloner: VoiceCloner = Depends(get_voice_cloner)
+) -> Response:
+    """Stage 4 (voice layer) — speak a predicted word in the user's own
+    cloned voice. XTTS v2 inference from the voice_id's stored latents
+    (see app/models/voice_clone.py)."""
+    try:
+        wav_bytes = cloner.synthesize(request.text, request.voice_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"unknown voice_id: {request.voice_id}")
+    return Response(content=wav_bytes, media_type="audio/wav")
