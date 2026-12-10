@@ -4,4 +4,5 @@ abstract class SpeechService {
 
   Future<void> startListening();
   Future<void> stopListening();
+  Future<void> dispose();
 }

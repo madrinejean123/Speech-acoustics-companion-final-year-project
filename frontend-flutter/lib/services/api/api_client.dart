@@ -23,6 +23,41 @@ class ApiClient {
     return response.statusCode == 200;
   }
 
+  Future<Map<String, dynamic>> detect({required List<int> audioBytes}) async {
+    final request = http.MultipartRequest('POST', _uri('/detect'))
+      ..files.add(
+        http.MultipartFile.fromBytes('audio', audioBytes, filename: 'clip.wav'),
+      );
+    final response = await http.Response.fromStream(await _http.send(request));
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  Future<String> transcribe({required List<int> audioBytes}) async {
+    final request = http.MultipartRequest('POST', _uri('/transcribe'))
+      ..files.add(
+        http.MultipartFile.fromBytes('audio', audioBytes, filename: 'clip.wav'),
+      );
+    final response = await http.Response.fromStream(await _http.send(request));
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    return body['transcript'] as String;
+  }
+
+  Future<String> enroll({required List<List<int>> samples}) async {
+    final request = http.MultipartRequest('POST', _uri('/enroll'));
+    for (var i = 0; i < samples.length; i++) {
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'samples',
+          samples[i],
+          filename: 'sample_$i.wav',
+        ),
+      );
+    }
+    final response = await http.Response.fromStream(await _http.send(request));
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    return body['voice_id'] as String;
+  }
+
   Future<List<Map<String, dynamic>>> predictCompletion({
     required String precedingText,
   }) async {

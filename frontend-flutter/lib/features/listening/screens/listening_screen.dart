@@ -1,7 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/route_names.dart';
+import '../../../models/guess.dart';
+import '../../../models/stuck_screen_args.dart';
+import '../../../services/api/api_client.dart';
+import '../../../services/prediction/api_prediction_service.dart';
+import '../../../services/prediction/prediction_service.dart';
+import '../../../services/speech/api_speech_service.dart';
+import '../../../services/speech/speech_service.dart';
 
 class ListeningScreen extends StatefulWidget {
   const ListeningScreen({super.key});
@@ -15,6 +24,17 @@ class _ListeningScreenState extends State<ListeningScreen>
   late AnimationController _animationController;
   late Animation<double> _scaleAnimation;
 
+  final ApiClient _apiClient = ApiClient();
+  late final SpeechService _speechService = ApiSpeechService(
+    apiClient: _apiClient,
+  );
+  late final PredictionService _predictionService = ApiPredictionService(
+    apiClient: _apiClient,
+  );
+
+  StreamSubscription<String>? _blockSubscription;
+  String _statusMessage = 'Listening for a speech block...';
+
   @override
   void initState() {
     super.initState();
@@ -27,11 +47,42 @@ class _ListeningScreenState extends State<ListeningScreen>
     _scaleAnimation = Tween<double>(begin: 0.92, end: 1.08).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
     );
+
+    _blockSubscription = _speechService.blockDetectedStream.listen(
+      _onBlockDetected,
+    );
+    unawaited(_startListening());
+  }
+
+  Future<void> _startListening() async {
+    try {
+      await _speechService.startListening();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _statusMessage = 'Could not start listening: $error');
+    }
+  }
+
+  Future<void> _onBlockDetected(String transcript) async {
+    List<Guess> guesses = const [];
+    try {
+      guesses = await _predictionService.predict(precedingText: transcript);
+    } catch (error) {
+      debugPrint('ListeningScreen: predict failed — $error');
+    }
+    if (!mounted) return;
+    context.go(
+      Routes.stuck,
+      extra: StuckScreenArgs(transcript: transcript, guesses: guesses),
+    );
   }
 
   @override
   void dispose() {
     _animationController.dispose();
+    _blockSubscription?.cancel();
+    _speechService.dispose();
+    _apiClient.dispose();
     super.dispose();
   }
 
@@ -187,10 +238,10 @@ class _ListeningScreenState extends State<ListeningScreen>
                       ),
                     ],
                   ),
-                  child: const Column(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      const Row(
                         children: [
                           Icon(
                             Icons.graphic_eq_rounded,
@@ -208,11 +259,11 @@ class _ListeningScreenState extends State<ListeningScreen>
                         ],
                       ),
 
-                      SizedBox(height: 14),
+                      const SizedBox(height: 14),
 
                       Text(
-                        'Your speech will appear here...',
-                        style: TextStyle(
+                        _statusMessage,
+                        style: const TextStyle(
                           color: Color(0xFF9AA3B2),
                           fontSize: 15,
                           fontStyle: FontStyle.italic,
