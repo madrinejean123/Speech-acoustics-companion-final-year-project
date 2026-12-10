@@ -127,12 +127,31 @@ continuous 250ms-hop stream — see the 9-day plan for why.
 
 ## Hosting decision
 
-Deploy the existing `backend-fastapi/Dockerfile` to a GPU host (Hugging
-Face Spaces GPU runtime, or a short-lived RunPod/Vast.ai pod) — CPU-only
-free tiers cannot run MMS-1b-all + XTTS at usable latency. Spin the GPU
-instance up for integration-test days and the defense window only, to
-control cost; CPU-only hosting is fine for days the team is only touching
-the Flutter UI or the stub contract.
+Deployed to a Hugging Face Space with ZeroGPU
+(huggingface.co/spaces/JobkWasswa/speech-acoustics-companion) instead of
+the Dockerfile — ZeroGPU Spaces are free, on-demand A10G GPU time, but
+only inside the Gradio SDK (not Docker), so `app.py` mounts the existing
+FastAPI app (unchanged) onto a one-page Gradio Blocks UI purely to
+satisfy that requirement; the REST contract is identical either way. See
+`app/core/zerogpu.py` — it's a no-op outside a ZeroGPU Space, so the
+same code still runs locally/Docker on a real GPU host if that's ever
+needed instead.
+
+Two things only show up once you actually run on ZeroGPU, not in any
+local test:
+- A `@gpu(...)`-decorated call runs in a separate worker process,
+  reached by **pickling** its arguments — passing the loaded model
+  itself (its conv layers use weight-normalised "parametrized" layers)
+  crashed with `RuntimeError: Serialization of parametrized modules is
+  only supported through state_dict()`. Fixed by only ever passing plain
+  data (model_id, bytes, text, tensors) across that boundary and
+  re-fetching the model inside the worker via an `lru_cache`'d loader
+  keyed by model_id (see `recognizer.py` / `voice_clone.py`).
+- ZeroGPU has a small **daily free quota** shared across every
+  `@gpu(...)` call in the Space (not per-endpoint) — a handful of
+  smoke-test attempts exhausted it for ~24h. Setting the `HF_TOKEN`
+  Space secret raises queue priority but not the quota itself; an HF Pro
+  subscription raises the quota if this becomes a real bottleneck.
 
 ## Measured results (this run, reduced step budget)
 
@@ -179,17 +198,27 @@ waveform to WAV bytes with the same hand-rolled WAV writer used for
 Both endpoints take the cloner as a FastAPI `Depends()`, mocked in tests
 the same way as the recognizer (see `tests/conftest.py`).
 
-**Not exercised locally.** `coqui-tts` requires Python >=3.10,<3.15; this
-dev machine runs 3.15, so the package can't even install here — unlike
-the mel front-end, there's no hand-rolled fallback for a full neural TTS
-model, so this is written as closely as possible to the documented
-low-level API (readthedocs.io `cloning.html` / `models/xtts.html`) but
-genuinely untested until it runs somewhere with a compatible Python (the
-`python:3.12-slim` Docker image qualifies). Verify this first on the GPU
-host, before wiring Flutter to it.
+**Not exercised locally** (Python 3.15 on this dev machine can't install
+`coqui-tts`) and **not yet exercised live either** — the Space's free
+ZeroGPU quota ran out (see above) on the `/transcribe` retest, before
+`/enroll`/`/synthesize` got a turn. Still genuinely untested; written as
+closely as possible to the documented low-level API (readthedocs.io
+`cloning.html` / `models/xtts.html`). Retry once the quota resets.
+
+## Smoke-test status (live, on the ZeroGPU Space)
+
+- `/health`, `/detect` — verified live, real model, matches the local
+  CPU run exactly (same clip, same scores).
+- `/transcribe` — verified correct earlier via a real local CPU run
+  (TestClient, real MMS-1b-all, see git history); the live-on-ZeroGPU
+  retest hit the pickling bug above, then the daily quota, before a
+  clean run completed. Code is fixed; not yet re-confirmed live.
+- `/enroll`, `/synthesize` — not yet run anywhere (blocked on Python
+  version locally; blocked on quota on the Space). Next thing to try
+  once the quota resets.
 
 ## Next (Day 3/4)
 
-Deploy to the GPU host, then smoke-test every endpoint end-to-end
-(including `/enroll` → `/synthesize` with a real XTTS run) against one
-real stuttered clip before any Flutter wiring.
+Once the ZeroGPU daily quota resets: retry `/transcribe`, then run
+`/enroll` → `/synthesize` for the first time ever against a real voice
+sample, against the same clip, before any Flutter wiring.
