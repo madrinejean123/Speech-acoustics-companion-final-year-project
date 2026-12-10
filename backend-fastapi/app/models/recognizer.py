@@ -4,12 +4,18 @@ CTC decode. See DECISIONS.md for why no custom weights are exported here.
 Loaded lazily and cached, so importing this module (and starting the app,
 or running the test suite against the stub via dependency override) never
 triggers the ~2-4GB model download on its own.
+
+The model is kept on CPU until a transcribe call actually needs the GPU:
+on a Hugging Face ZeroGPU Space, GPU access only exists inside a function
+decorated with `@gpu(...)` (see app/core/zerogpu.py), so `.to(device)`
+happens there, not in __init__.
 """
 from functools import lru_cache
 
 import torch
 
 from app.core.config import get_settings
+from app.core.zerogpu import gpu
 from app.models.audio import load_waveform_16k
 
 
@@ -23,15 +29,21 @@ class Recognizer:
         self.model = Wav2Vec2ForCTC.from_pretrained(model_id)
         self.model.eval()
 
-    @torch.no_grad()
     def transcribe(self, audio_bytes: bytes) -> str:
-        waveform = load_waveform_16k(audio_bytes)
-        inputs = self.processor(
-            waveform, sampling_rate=16_000, return_tensors="pt"
-        )
-        logits = self.model(**inputs).logits
-        ids = torch.argmax(logits, dim=-1)
-        return self.processor.batch_decode(ids)[0].strip().lower()
+        return _transcribe(self, audio_bytes)
+
+
+@gpu(duration=120)
+@torch.no_grad()
+def _transcribe(recognizer: "Recognizer", audio_bytes: bytes) -> str:
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = recognizer.model.to(device)
+    waveform = load_waveform_16k(audio_bytes)
+    inputs = recognizer.processor(waveform, sampling_rate=16_000, return_tensors="pt")
+    inputs = {k: v.to(device) for k, v in inputs.items()}
+    logits = model(**inputs).logits
+    ids = torch.argmax(logits, dim=-1)
+    return recognizer.processor.batch_decode(ids)[0].strip().lower()
 
 
 @lru_cache
