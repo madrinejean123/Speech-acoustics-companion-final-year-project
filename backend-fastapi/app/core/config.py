@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     # no custom weights to export) — see DECISIONS.md.
     asr_model_id: str = "facebook/mms-1b-all"
 
+    # Stage 4 — only speaker-latents live here, never raw enrollment audio.
+    voices_dir: str = "app/models/voices"
+    tts_model_id: str = "tts_models/multilingual/multi-dataset/xtts_v2"
+
 
 @lru_cache
 def get_settings() -> Settings:
