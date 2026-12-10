@@ -25,14 +25,19 @@ app/
     detector.py      Stage 1 inference (real)
     predictor.py     Stage 3 inference + beam search (real)
     recognizer.py    Stage 2 MMS-1b-all inference (real, lazy-loaded)
+    voice_clone.py   Stage 4 XTTS v2 enrolment + synthesis (real, lazy-loaded,
+                     untested on this dev machine's Python — see DECISIONS.md)
+    voices/          per-user speaker-latents (gitignored, runtime only)
 training/            scripts that reproduce the paper's checkpoints
                      locally from the SEP28k/Stage3 dataset packages
 tests/               pytest + FastAPI TestClient
 ```
 
-`/detect`, `/transcribe` and `/predict` run real models (see `DECISIONS.md`
-for which checkpoint/model serves each stage). `/enroll` and `/synthesize`
-(Stage 4, XTTS v2) are still stubs pending the GPU host.
+All five endpoints run real models (see `DECISIONS.md` for which
+checkpoint/model serves each stage). The MMS-1b-all recognizer and the
+XTTS v2 voice cloner are mocked in tests (`tests/conftest.py`) so the suite
+stays fast and offline — `/detect` and `/predict` use their real,
+already-committed checkpoints even in tests.
 
 ## Running locally
 
