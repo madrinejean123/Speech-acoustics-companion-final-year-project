@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/router/route_names.dart';
 import '../../../models/guess.dart';
+import '../../../models/stuck_screen_args.dart';
 import '../../../services/api/api_client.dart';
 import '../../../services/prediction/api_prediction_service.dart';
 import '../../../services/prediction/prediction_service.dart';
@@ -72,7 +73,7 @@ class _ListeningScreenState extends State<ListeningScreen>
     if (!mounted) return;
     context.go(
       Routes.stuck,
-      extra: {'transcript': transcript, 'guesses': guesses},
+      extra: StuckScreenArgs(transcript: transcript, guesses: guesses),
     );
   }
 

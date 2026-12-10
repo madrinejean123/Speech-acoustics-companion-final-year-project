@@ -8,6 +8,8 @@ import '../../features/listening/screens/speaking_screen.dart';
 import '../../features/listening/screens/stuck_screen.dart';
 import '../../features/onboarding/screens/voice_enrolment_screen.dart';
 import '../../features/onboarding/screens/welcome_consent_screen.dart';
+import '../../models/speaking_screen_args.dart';
+import '../../models/stuck_screen_args.dart';
 import 'route_names.dart';
 
 final appRouter = GoRouter(
@@ -31,11 +33,13 @@ final appRouter = GoRouter(
     ),
     GoRoute(
       path: Routes.stuck,
-      builder: (context, state) => const StuckScreen(),
+      builder: (context, state) =>
+          StuckScreen(args: state.extra as StuckScreenArgs?),
     ),
     GoRoute(
       path: Routes.speaking,
-      builder: (context, state) => const SpeakingScreen(),
+      builder: (context, state) =>
+          SpeakingScreen(args: state.extra as SpeakingScreenArgs?),
     ),
     GoRoute(
       path: Routes.history,

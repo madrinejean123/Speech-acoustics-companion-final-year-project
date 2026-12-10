@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:record/record.dart';
 
 import '../../../core/router/route_names.dart';
 import '../../../core/theme/app_colors.dart';
@@ -7,6 +10,10 @@ import '../../../core/theme/app_text_styles.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/screen_title.dart';
 import '../../../core/widgets/waveform.dart';
+import '../../../services/api/api_client.dart';
+import '../../../services/session/voice_session.dart';
+import '../../../services/tts/api_tts_service.dart';
+import '../../../services/tts/tts_service.dart';
 
 const _sentences = [
   'The morning bus to town leaves before the market opens.',
@@ -31,14 +38,82 @@ class VoiceEnrolmentScreen extends StatefulWidget {
 }
 
 class _VoiceEnrolmentScreenState extends State<VoiceEnrolmentScreen> {
-  int _index = 0;
+  final AudioRecorder _recorder = AudioRecorder();
+  late final ApiClient _apiClient = ApiClient();
+  late final TtsService _ttsService = ApiTtsService(apiClient: _apiClient);
 
-  void _next() {
+  static const _recordConfig = RecordConfig(
+    encoder: AudioEncoder.wav,
+    sampleRate: 16000,
+    numChannels: 1,
+  );
+
+  int _index = 0;
+  final List<String> _recordedPaths = [];
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _startRecordingCurrentSentence();
+  }
+
+  Future<void> _startRecordingCurrentSentence() async {
+    try {
+      if (!await _recorder.hasPermission()) {
+        setState(() => _error = 'Microphone permission was not granted.');
+        return;
+      }
+      final path =
+          '${Directory.systemTemp.path}/speech_companion_enroll_'
+          '${DateTime.now().microsecondsSinceEpoch}.wav';
+      await _recorder.start(_recordConfig, path: path);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not start recording: $error');
+    }
+  }
+
+  Future<void> _next() async {
+    final path = await _recorder.stop();
+    if (path != null) _recordedPaths.add(path);
+
     if (_index == _sentences.length - 1) {
-      context.go(Routes.ready);
+      await _finishEnrolment();
       return;
     }
-    setState(() => _index += 1);
+
+    setState(() {
+      _index += 1;
+      _error = null;
+    });
+    await _startRecordingCurrentSentence();
+  }
+
+  Future<void> _finishEnrolment() async {
+    setState(() => _submitting = true);
+    try {
+      final voiceId = await _ttsService.enrollVoice(_recordedPaths);
+      VoiceSession.voiceId = voiceId;
+    } catch (error) {
+      // Enrolment can fail (e.g. the TTS model's host is unreachable or
+      // out of quota) without blocking the rest of the app — the speaking
+      // screen falls back to text-only when no voice_id is set.
+      debugPrint('VoiceEnrolmentScreen: enrol failed — $error');
+    }
+    if (!mounted) return;
+    context.go(Routes.ready);
+  }
+
+  @override
+  void dispose() {
+    _recorder.dispose();
+    _apiClient.dispose();
+    for (final path in _recordedPaths) {
+      File(path).delete().catchError((_) => File(path));
+    }
+    super.dispose();
   }
 
   @override
@@ -80,7 +155,7 @@ class _VoiceEnrolmentScreenState extends State<VoiceEnrolmentScreen> {
                 ),
               ),
               const SizedBox(height: 20),
-              const Waveform(animate: true),
+              Waveform(animate: !_submitting && _error == null),
               const SizedBox(height: 20),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -105,8 +180,22 @@ class _VoiceEnrolmentScreenState extends State<VoiceEnrolmentScreen> {
                   valueColor: const AlwaysStoppedAnimation(AppColors.ink),
                 ),
               ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: AppTextStyles.body.copyWith(color: AppColors.stuck),
+                ),
+              ],
               const Spacer(),
-              AppButton(label: 'Next sentence', onPressed: _next),
+              AppButton(
+                label: _submitting
+                    ? 'Setting up your voice...'
+                    : _index == _sentences.length - 1
+                    ? 'Finish'
+                    : 'Next sentence',
+                onPressed: _submitting ? null : _next,
+              ),
             ],
           ),
         ),
