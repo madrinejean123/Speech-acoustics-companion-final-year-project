@@ -20,11 +20,16 @@ dict with a `"wav"` key (24kHz waveform) — reached here via
 `tts.synthesizer.tts_model`, the library's standard internal handle to
 the raw model for advanced use.
 
-The model is kept on CPU until a call actually needs the GPU: on a
-Hugging Face ZeroGPU Space, GPU access only exists inside a function
-decorated with `@gpu(...)` (see app/core/zerogpu.py), so `.to(device)`
-happens there, not in __init__ — and latents are moved back to CPU
-before being saved, so the .pt file is portable across devices/workers.
+On a Hugging Face ZeroGPU Space, a @gpu(...)-decorated call actually
+runs in a separate worker process, reached by pickling its arguments
+(not a plain in-process call) — so the loaded TTS model (an nn.Module
+using weight-normalised, "parametrized" layers) can never be passed as
+an argument: PyTorch refuses to pickle those directly. Instead only
+plain data (model_id, text, file paths, latent tensors) crosses that
+boundary, and _load() — cached per worker process — holds the real
+model as a module-level object the decorated functions reach via
+closure. Latents are moved back to CPU before being saved, so the .pt
+file is portable across devices/workers.
 """
 import os
 import tempfile
@@ -42,14 +47,19 @@ LANGUAGE = "en"
 SAMPLE_RATE = 24_000
 
 
+@lru_cache
+def _load(model_id: str):
+    # Skip the interactive y/n prompt for the Coqui Public Model License.
+    os.environ.setdefault("COQUI_TOS_AGREED", "1")
+    from TTS.api import TTS
+
+    return TTS(model_id)
+
+
 class VoiceCloner:
     def __init__(self, model_id: str, voices_dir: Path):
-        # Skip the interactive y/n prompt for the Coqui Public Model License.
-        os.environ.setdefault("COQUI_TOS_AGREED", "1")
-        from TTS.api import TTS
-
-        self.tts = TTS(model_id)
-        self.model = self.tts.synthesizer.tts_model
+        self.model_id = model_id
+        _load(model_id)  # warm the cache now, not on the first request
         self.voices_dir = voices_dir
         self.voices_dir.mkdir(parents=True, exist_ok=True)
 
@@ -61,7 +71,9 @@ class VoiceCloner:
                 p = Path(tmp) / f"sample_{i}.wav"
                 p.write_bytes(data)
                 paths.append(str(p))
-            gpt_cond_latent, speaker_embedding = _get_conditioning_latents(self, paths)
+            gpt_cond_latent, speaker_embedding = _get_conditioning_latents(
+                self.model_id, paths
+            )
         torch.save(
             {
                 "gpt_cond_latent": gpt_cond_latent.detach().cpu(),
@@ -77,22 +89,24 @@ class VoiceCloner:
             raise FileNotFoundError(f"unknown voice_id: {voice_id}")
         latents = torch.load(voice_path, map_location="cpu", weights_only=False)
         return _synthesize(
-            self, text, latents["gpt_cond_latent"], latents["speaker_embedding"]
+            self.model_id, text, latents["gpt_cond_latent"], latents["speaker_embedding"]
         )
 
 
 @gpu(duration=180)
-def _get_conditioning_latents(cloner: "VoiceCloner", paths: list[str]):
+def _get_conditioning_latents(model_id: str, paths: list[str]):
+    tts = _load(model_id)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    cloner.tts.to(device)
-    return cloner.tts.get_conditioning_latents(audio_path=paths)
+    tts.to(device)
+    return tts.get_conditioning_latents(audio_path=paths)
 
 
 @gpu(duration=180)
-def _synthesize(cloner: "VoiceCloner", text: str, gpt_cond_latent, speaker_embedding):
+def _synthesize(model_id: str, text: str, gpt_cond_latent, speaker_embedding):
+    tts = _load(model_id)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    cloner.tts.to(device)
-    out = cloner.model.inference(
+    tts.to(device)
+    out = tts.synthesizer.tts_model.inference(
         text, LANGUAGE, gpt_cond_latent.to(device), speaker_embedding.to(device)
     )
     return encode_wav_mono(out["wav"], SAMPLE_RATE)
