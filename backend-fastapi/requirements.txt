@@ -6,7 +6,21 @@ python-multipart==0.0.20
 # model inference (Stage 1 detector, Stage 3 predictor, Stage 2 MMS-1b-all)
 numpy==2.2.1
 torch==2.5.1
-transformers==4.47.1
+# Must match torch's exact version — coqui-tts needs torchaudio>=2.1.0 but
+# doesn't pin it, so pip can otherwise resolve a torchaudio whose native
+# extension doesn't match torch==2.5.1's build (OSError: WinError 127 on
+# import, seen locally with torchaudio 2.11.0).
+torchaudio==2.5.1
+# coqui-tts==0.27.0 (below) needs transformers>=4.52.1, so the old 4.47.1
+# pin was a ResolutionImpossible conflict — same fix already applied to the
+# Hugging Face Space's own requirements.txt. Pinned (rather than left
+# unbounded) because unbounded pip resolves transformers>=5, which disables
+# its own PyTorch integration unless torch>=2.6 (ImportError: cannot import
+# name 'isin_mps_friendly' from transformers.pytorch_utils, deep in XTTS's
+# import chain) — torch is pinned to 2.5.1 here for torchaudio's native
+# Windows build (see the torchaudio pin above). AutoProcessor/Wav2Vec2ForCTC
+# (the only transformers APIs this project uses) are stable at this version.
+transformers==4.57.6
 
 # model inference (Stage 4 — XTTS v2 voice cloning). Needs Python >=3.10,<3.15
 # (this project's Docker image is python:3.12-slim) — see DECISIONS.md.

@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
 import '../api/api_client.dart';
 import 'tts_service.dart';
@@ -18,9 +21,19 @@ class ApiTtsService implements TtsService {
   @override
   Future<String> enrollVoice(List<String> recordedSentencePaths) async {
     final samples = await Future.wait(
-      recordedSentencePaths.map((path) => File(path).readAsBytes()),
+      recordedSentencePaths.map(_readRecordedBytes),
     );
     return _apiClient.enroll(samples: samples);
+  }
+
+  // On web, `record` hands back a blob: URL instead of a real file path —
+  // dart:io's File can't read that, so fetch the blob's bytes over HTTP.
+  Future<List<int>> _readRecordedBytes(String path) async {
+    if (kIsWeb) {
+      final response = await http.get(Uri.parse(path));
+      return response.bodyBytes;
+    }
+    return File(path).readAsBytes();
   }
 
   @override
@@ -29,6 +42,14 @@ class ApiTtsService implements TtsService {
       text: text,
       voiceId: voiceId,
     );
+
+    if (kIsWeb) {
+      // No real filesystem on web — DeviceFileSource needs a path audioplayers
+      // can fetch, so hand it the audio inline as a data: URL instead.
+      final dataUrl = 'data:audio/wav;base64,${base64Encode(wavBytes)}';
+      await _player.play(UrlSource(dataUrl));
+      return;
+    }
 
     // audioplayers' file-based playback (DeviceFileSource) is the most
     // broadly supported path across platforms — more reliable than

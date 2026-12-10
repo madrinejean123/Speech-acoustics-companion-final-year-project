@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:record/record.dart';
@@ -65,9 +66,13 @@ class _VoiceEnrolmentScreenState extends State<VoiceEnrolmentScreen> {
         setState(() => _error = 'Microphone permission was not granted.');
         return;
       }
-      final path =
-          '${Directory.systemTemp.path}/speech_companion_enroll_'
-          '${DateTime.now().microsecondsSinceEpoch}.wav';
+      final micros = DateTime.now().microsecondsSinceEpoch;
+      // On web there's no real filesystem to place a temp file on — `record`
+      // ignores this path there and hands back a blob: URL from stop()
+      // instead, so a bare filename is enough.
+      final path = kIsWeb
+          ? 'speech_companion_enroll_$micros.wav'
+          : '${Directory.systemTemp.path}/speech_companion_enroll_$micros.wav';
       await _recorder.start(_recordConfig, path: path);
     } catch (error) {
       if (!mounted) return;
@@ -110,8 +115,10 @@ class _VoiceEnrolmentScreenState extends State<VoiceEnrolmentScreen> {
   void dispose() {
     _recorder.dispose();
     _apiClient.dispose();
-    for (final path in _recordedPaths) {
-      File(path).delete().catchError((_) => File(path));
+    if (!kIsWeb) {
+      for (final path in _recordedPaths) {
+        File(path).delete().catchError((_) => File(path));
+      }
     }
     super.dispose();
   }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:record/record.dart';
 
 import '../api/api_client.dart';
@@ -64,12 +65,12 @@ class ApiSpeechService implements SpeechService {
       unawaited(_recordNextChunk());
       return;
     }
-    await _processChunk(File(recordedPath));
+    await _processChunk(recordedPath);
   }
 
-  Future<void> _processChunk(File file) async {
+  Future<void> _processChunk(String path) async {
     try {
-      final audioBytes = await file.readAsBytes();
+      final audioBytes = await _readRecordedBytes(path);
       final detection = await _apiClient.detect(audioBytes: audioBytes);
       if (detection['flagged'] == true) {
         final transcript = await _apiClient.transcribe(
@@ -83,13 +84,27 @@ class ApiSpeechService implements SpeechService {
     } catch (error) {
       debugPrint('ApiSpeechService: chunk failed, continuing — $error');
     } finally {
-      unawaited(file.delete().catchError((_) => file));
+      if (!kIsWeb) {
+        unawaited(File(path).delete().catchError((_) => File(path)));
+      }
     }
     unawaited(_recordNextChunk());
   }
 
+  // On web, `record` hands back a blob: URL instead of a real file path —
+  // dart:io's File can't read that (and Directory.systemTemp doesn't exist
+  // there at all), so fetch the blob's bytes over HTTP instead.
+  Future<List<int>> _readRecordedBytes(String path) async {
+    if (kIsWeb) {
+      final response = await http.get(Uri.parse(path));
+      return response.bodyBytes;
+    }
+    return File(path).readAsBytes();
+  }
+
   String _chunkPath() {
     final micros = DateTime.now().microsecondsSinceEpoch;
+    if (kIsWeb) return 'speech_companion_chunk_$micros.wav';
     return '${Directory.systemTemp.path}/speech_companion_chunk_$micros.wav';
   }
 

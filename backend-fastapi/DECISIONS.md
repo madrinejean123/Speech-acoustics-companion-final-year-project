@@ -186,24 +186,45 @@ compute-budget gap, not a bug.
 `app/models/voice_clone.py` loads XTTS v2 via the `coqui-tts` package
 (imported as `TTS`) lazily, the same pattern as the MMS recognizer.
 `/enroll` writes the uploaded samples to a temp dir, calls
-`tts.get_conditioning_latents(audio_path=[...])`, and persists only the
-two returned tensors (`gpt_cond_latent`, `speaker_embedding`) to
-`app/models/voices/{voice_id}.pt` — never the raw recording, matching
-the paper's ethics section (VIII-C). `/synthesize` loads those tensors
-back and calls the underlying model's `inference(text, "en",
-gpt_cond_latent, speaker_embedding)`, encoding the returned 24kHz
-waveform to WAV bytes with the same hand-rolled WAV writer used for
-`/detect`'s inputs (`app/models/audio.py:encode_wav_mono`) — no
-`torchaudio` dependency here either. An unknown `voice_id` returns 404.
+`tts.synthesizer.tts_model.get_conditioning_latents(audio_path=[...])`,
+and persists only the two returned tensors (`gpt_cond_latent`,
+`speaker_embedding`) to `app/models/voices/{voice_id}.pt` — never the raw
+recording, matching the paper's ethics section (VIII-C). `/synthesize`
+loads those tensors back and calls the same underlying model's
+`inference(text, "en", gpt_cond_latent, speaker_embedding)`, encoding the
+returned 24kHz waveform to WAV bytes with the same hand-rolled WAV writer
+used for `/detect`'s inputs (`app/models/audio.py:encode_wav_mono`) — no
+`torchaudio` dependency for this part. An unknown `voice_id` returns 404.
 Both endpoints take the cloner as a FastAPI `Depends()`, mocked in tests
 the same way as the recognizer (see `tests/conftest.py`).
 
-**Not exercised locally** (Python 3.15 on this dev machine can't install
-`coqui-tts`) and **not yet exercised live either** — the Space's free
-ZeroGPU quota ran out (see above) on the `/transcribe` retest, before
-`/enroll`/`/synthesize` got a turn. Still genuinely untested; written as
-closely as possible to the documented low-level API (readthedocs.io
-`cloning.html` / `models/xtts.html`). Retry once the quota resets.
+**Exercised locally for the first time** (this dev machine's default
+Python, 3.15, can't install `coqui-tts` — a separate `.venv-app312`
+venv using Python 3.12, matching the Docker image, was built
+specifically for this). Fixed three real, previously-never-exercised
+issues along the way:
+- `transformers` was left unpinned in `requirements.txt` to resolve
+  around `coqui-tts`'s `transformers>=4.52.1` floor, but unbounded pip
+  resolves `transformers>=5`, which disables its own PyTorch integration
+  unless `torch>=2.6` — breaking XTTS's own import chain
+  (`ImportError: cannot import name 'isin_mps_friendly'`). Pinned to
+  `transformers==4.57.6`, the newest 4.x release, which still works with
+  `torch==2.5.1`.
+- `torchaudio` was unpinned entirely; pip resolved `2.11.0` against
+  `torch==2.5.1`, an ABI mismatch (`OSError: WinError 127` loading
+  `libtorchaudio.pyd`) — the two must match exactly. Pinned
+  `torchaudio==2.5.1`.
+- The docstring's claimed API, `tts.get_conditioning_latents(...)`
+  directly on the `TTS.api.TTS` wrapper, doesn't exist — confirmed by
+  running it for real. Fixed to go through `tts.synthesizer.tts_model`,
+  the same handle `/synthesize`'s `inference(...)` call already
+  (correctly) used.
+Also needed, environment-only (not a project fix): the Microsoft Visual
+C++ Redistributable (x64) — without it, `torchaudio`'s native extension
+failed to load with a generic "missing dependency" error.
+Both endpoints now verified end to end against the real model on CPU
+(synthetic enrollment clip → real `voice_id` → real synthesized WAV,
+valid RIFF/WAVE header). Still untested live on the ZeroGPU Space.
 
 ## Smoke-test status (live, on the ZeroGPU Space)
 
@@ -213,12 +234,12 @@ closely as possible to the documented low-level API (readthedocs.io
   (TestClient, real MMS-1b-all, see git history); the live-on-ZeroGPU
   retest hit the pickling bug above, then the daily quota, before a
   clean run completed. Code is fixed; not yet re-confirmed live.
-- `/enroll`, `/synthesize` — not yet run anywhere (blocked on Python
-  version locally; blocked on quota on the Space). Next thing to try
-  once the quota resets.
+- `/enroll`, `/synthesize` — verified locally for the first time (see
+  above, Python 3.12 venv), real model, real voice_id, valid WAV output.
+  Still not yet run on the Space — blocked on ZeroGPU quota.
 
 ## Next (Day 3/4)
 
 Once the ZeroGPU daily quota resets: retry `/transcribe`, then run
-`/enroll` → `/synthesize` for the first time ever against a real voice
-sample, against the same clip, before any Flutter wiring.
+`/enroll` → `/synthesize` on the Space for the first time, against the
+same clip used for the local verification above.

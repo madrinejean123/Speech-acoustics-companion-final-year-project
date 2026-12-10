@@ -8,17 +8,15 @@ Loaded lazily and cached, same reasoning as app/models/recognizer.py: XTTS
 v2's checkpoint is a multi-GB download, so importing this module or
 starting the app must never trigger it on its own.
 
-NOT exercised locally: the `coqui-tts` package requires Python
->=3.10,<3.15 (https://coqui-tts.readthedocs.io), and this project's dev
-machine runs 3.15 — install it in the Docker image (python:3.12-slim) or
-a matching local venv to actually run this. Written against the
-documented low-level API (readthedocs.io cloning.html / models/xtts.html):
-`tts.get_conditioning_latents(audio_path=[...])` returns exactly
-`(gpt_cond_latent, speaker_embedding)`, and the underlying model's
-`inference(text, language, gpt_cond_latent, speaker_embedding)` returns a
-dict with a `"wav"` key (24kHz waveform) — reached here via
-`tts.synthesizer.tts_model`, the library's standard internal handle to
-the raw model for advanced use.
+Exercised locally against the real model (Python 3.12 venv, coqui-tts
+0.27.0) — see DECISIONS.md. `TTS.api.TTS` itself has no
+`get_conditioning_latents`; both it and `inference` live on the
+underlying XTTS model object, reached via `tts.synthesizer.tts_model`,
+the library's standard internal handle to the raw model for advanced
+use. `get_conditioning_latents(audio_path=[...])` returns exactly
+`(gpt_cond_latent, speaker_embedding)`, and `inference(text, language,
+gpt_cond_latent, speaker_embedding)` returns a dict with a `"wav"` key
+(24kHz waveform).
 
 On a Hugging Face ZeroGPU Space, a @gpu(...)-decorated call actually
 runs in a separate worker process, reached by pickling its arguments
@@ -98,7 +96,7 @@ def _get_conditioning_latents(model_id: str, paths: list[str]):
     tts = _load(model_id)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tts.to(device)
-    return tts.get_conditioning_latents(audio_path=paths)
+    return tts.synthesizer.tts_model.get_conditioning_latents(audio_path=paths)
 
 
 @gpu(duration=180)
