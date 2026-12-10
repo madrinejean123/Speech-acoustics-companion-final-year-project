@@ -19,6 +19,12 @@ documented low-level API (readthedocs.io cloning.html / models/xtts.html):
 dict with a `"wav"` key (24kHz waveform) — reached here via
 `tts.synthesizer.tts_model`, the library's standard internal handle to
 the raw model for advanced use.
+
+The model is kept on CPU until a call actually needs the GPU: on a
+Hugging Face ZeroGPU Space, GPU access only exists inside a function
+decorated with `@gpu(...)` (see app/core/zerogpu.py), so `.to(device)`
+happens there, not in __init__ — and latents are moved back to CPU
+before being saved, so the .pt file is portable across devices/workers.
 """
 import os
 import tempfile
@@ -29,6 +35,7 @@ from pathlib import Path
 import torch
 
 from app.core.config import get_settings
+from app.core.zerogpu import gpu
 from app.models.audio import encode_wav_mono
 
 LANGUAGE = "en"
@@ -41,8 +48,7 @@ class VoiceCloner:
         os.environ.setdefault("COQUI_TOS_AGREED", "1")
         from TTS.api import TTS
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.tts = TTS(model_id).to(device)
+        self.tts = TTS(model_id)
         self.model = self.tts.synthesizer.tts_model
         self.voices_dir = voices_dir
         self.voices_dir.mkdir(parents=True, exist_ok=True)
@@ -55,11 +61,12 @@ class VoiceCloner:
                 p = Path(tmp) / f"sample_{i}.wav"
                 p.write_bytes(data)
                 paths.append(str(p))
-            gpt_cond_latent, speaker_embedding = self.tts.get_conditioning_latents(
-                audio_path=paths
-            )
+            gpt_cond_latent, speaker_embedding = _get_conditioning_latents(self, paths)
         torch.save(
-            {"gpt_cond_latent": gpt_cond_latent, "speaker_embedding": speaker_embedding},
+            {
+                "gpt_cond_latent": gpt_cond_latent.detach().cpu(),
+                "speaker_embedding": speaker_embedding.detach().cpu(),
+            },
             self.voices_dir / f"{voice_id}.pt",
         )
         return voice_id
@@ -69,10 +76,26 @@ class VoiceCloner:
         if not voice_path.exists():
             raise FileNotFoundError(f"unknown voice_id: {voice_id}")
         latents = torch.load(voice_path, map_location="cpu", weights_only=False)
-        out = self.model.inference(
-            text, LANGUAGE, latents["gpt_cond_latent"], latents["speaker_embedding"]
+        return _synthesize(
+            self, text, latents["gpt_cond_latent"], latents["speaker_embedding"]
         )
-        return encode_wav_mono(out["wav"], SAMPLE_RATE)
+
+
+@gpu(duration=180)
+def _get_conditioning_latents(cloner: "VoiceCloner", paths: list[str]):
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    cloner.tts.to(device)
+    return cloner.tts.get_conditioning_latents(audio_path=paths)
+
+
+@gpu(duration=180)
+def _synthesize(cloner: "VoiceCloner", text: str, gpt_cond_latent, speaker_embedding):
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    cloner.tts.to(device)
+    out = cloner.model.inference(
+        text, LANGUAGE, gpt_cond_latent.to(device), speaker_embedding.to(device)
+    )
+    return encode_wav_mono(out["wav"], SAMPLE_RATE)
 
 
 @lru_cache
