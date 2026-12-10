@@ -114,3 +114,17 @@ def logmel_spectrogram(waveform: np.ndarray) -> np.ndarray:
 
 def wav_bytes_to_logmel(data: bytes) -> np.ndarray:
     return logmel_spectrogram(load_waveform_16k(data))
+
+
+def encode_wav_mono(waveform: np.ndarray, sample_rate: int) -> bytes:
+    """Encode a float32 [-1, 1] mono waveform as 16-bit PCM WAV bytes."""
+    pcm = np.clip(np.asarray(waveform, dtype=np.float32), -1.0, 1.0)
+    pcm = (pcm * 32767.0).astype("<i2")
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(sample_rate)
+        wav_file.writeframes(pcm.tobytes())
+    return buffer.getvalue()
